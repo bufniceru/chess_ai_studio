@@ -1,0 +1,12 @@
+.venv/
+.ruff_cache/
+.pytest_cache/
+.pytest-studio-tmp/
+.ty_cache/
+__pycache__/
+*.pyc
+data/
+dist/
+build/
+*.egg-info/
+.local/

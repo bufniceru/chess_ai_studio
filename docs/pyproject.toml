@@ -1,0 +1,13 @@
+[project]
+name = "chess-ai-studio-docs"
+version = "0.1.0"
+requires-python = ">=3.13,<3.16"
+dependencies = [
+  "sphinx>=8.2,<10",
+  "sphinx-rtd-theme>=3,<4",
+  "sphinx-mathjax-offline==0.0.2",
+  "pydantic>=2.12,<3",
+]
+
+[tool.uv]
+package = false

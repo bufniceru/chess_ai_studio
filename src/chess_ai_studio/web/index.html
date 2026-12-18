@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-SCRIPT_HASH' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Chess AI Studio</title><style>/*style*/</style></head>
+<body>
+<aside>
+ <div class="brand"><div id="mark"></div><div>Chess AI<span>Studio</span></div></div>
+ <div class="kicker">Workspace</div><nav id="nav" aria-label="Workspace"></nav>
+ <div class="grow"></div>
+ <div class="machine"><span id="hardware">CPU</span><strong id="cpu"></strong><progress id="load" value="0" max="100" aria-label="CPU utilization"></progress><small id="gpu"></small></div>
+ <button data-page="settings" id="settingsNav">Settings</button>
+</aside>
+<main>
+ <header><div><h1 id="title">Dashboard</h1><p id="subtitle"></p></div><div id="status" role="status"></div></header>
+ <div id="alert" role="alert" hidden></div>
+ <section id="home">
+  <div id="metrics" class="cards"></div>
+  <div class="split">
+   <article><div class="heading"><h2>Self-play board</h2><span id="ply" class="tag"></span></div><div id="liveBoard" class="board"></div>
+    <div class="between below"><small id="liveCaption"></small><button data-page="play">Play AI ↗</button></div></article>
+   <div class="stack"><article class="grow"><div class="heading"><h2>Training loss</h2><button class="link" data-page="ratings">Analytics ↗</button></div>
+    <div id="homeChart"></div><div id="throughput" class="between"></div></article>
+    <article><div class="heading"><h2>Experiment</h2><span class="tag" id="run"></span></div><div id="overview"></div>
+     <div class="actions"><button class="primary" data-page="training">Open training →</button><button data-page="evaluation">Evaluate</button></div></article></div>
+  </div>
+  <article><div class="heading"><h2>Recent games</h2><button data-page="library" class="link">View all ↗</button></div><div id="recent"></div></article>
+ </section>
+ <section id="training" hidden>
+  <article><div class="heading"><h2>Training session</h2><div class="actions" id="trainControls"></div></div>
+   <div id="trainProgress"></div><div id="trainingChart"></div></article>
+  <article><div class="heading"><h2>Experiment configuration</h2><label>Profile<select id="profile"><option>smoke</option><option>starter</option><option>extended</option></select></label></div>
+   <div class="fields" id="trainForm"></div>
+   <p>New runs start from random weights. Only completed self-play games enter replay. A move limit of zero allows natural termination.</p>
+   <div class="actions"><button class="primary" id="start">Start new run</button><button id="continue">Continue latest</button></div></article>
+  <article><div class="heading"><h2>Activity log</h2><span class="tag">Latest 80 events</span></div><pre id="log"></pre></article>
+ </section>
+ <section id="play" hidden><div class="split">
+  <article><div class="heading"><h2 id="turn">Your board</h2><span class="tag" id="side"></span></div>
+  <div class="board" id="playBoard" aria-label="Chess board"></div><div class="actions below"><button id="undo">Undo turn</button><button data-export="fen">Export FEN</button><button data-export="pgn">Export PGN</button></div></article>
+  <div class="stack"><article><h2>Play against a checkpoint</h2><label>Opponent<select id="playKey"></select></label>
+   <div class="fields two"><label>Your color<select id="color"><option>white</option><option>black</option></select></label><label>Simulations<input type="number" id="playSims" min="1" max="5000" value="32"></label></div><button id="new" class="primary">New game</button>
+   <p id="playModel"></p></article><article class="grow"><h2>Move list</h2><div id="notation"></div><small id="fen"></small></article></div>
+ </div></section>
+ <section id="evaluation" hidden>
+  <article><div class="heading"><h2>Stockfish engine</h2><div class="actions"><button id="choose">Choose executable</button><button id="probe">Check options</button></div></div><p id="path"></p><div id="discovery"></div></article>
+  <article><div class="heading"><h2>Reference protocol</h2><span class="tag">Paired colors</span></div>
+   <div class="fields" id="evalForm"></div><p>Leave levels blank to discover up to five. Enter specific Elo settings separated by commas. Scheduled benchmarks pause training. Changing the fixed anchor requires a new branch.</p>
+   <div class="fields two"><label>Candidate<select id="candidate"></select></label><label>Opponent<select id="against"></select></label></div>
+   <div class="actions"><button class="primary" id="evaluate">Run now</button><button id="saveProtocol">Save protocol</button><div id="evalControls" class="actions"></div></div><div id="evalProgress"></div></article>
+  <article><h2>Matches &amp; pending jobs</h2><div id="jobs"></div></article>
+ </section>
+ <section id="ratings" hidden>
+  <article><div class="heading"><h2>Internal estimated Elo</h2><div class="actions"><button data-export="ratings">Export ratings</button><button data-export="metrics">Export losses</button></div></div>
+  <p>Reference-scale estimates only. Engine settings have no official FIDE calibration. Bands show conservative 95% intervals across opening pairs. Arrows mark one-sided bounds.</p>
+  <div class="fields" id="filters"><label>Run<select id="filterRun"></select></label><label>Protocol<select id="protocol"></select></label><label>Opponent setting<select id="filterOpponent"></select></label><label>Checkpoint<select id="filterKey"></select></label><label>Horizontal axis<select id="axis"><option value="games">Self-play games</option><option value="created">Time</option></select></label></div>
+  <div id="eloChart"></div><div id="ratingsTable"></div></article>
+  <div class="cols"><article><h2>Benchmark results</h2><div id="wdlChart"></div></article><article><h2>Training losses</h2><div id="lossChart"></div></article></div>
+ </section>
+ <section id="library" hidden>
+  <article><div class="heading"><h2>Checkpoints</h2><button data-page="evaluation">Compare models ↗</button></div>
+  <p>Restore starts a new training branch with the saved weights, optimizer and counters, and an empty replay buffer.</p><div id="checkpoints"></div></article>
+  <article><div class="heading"><h2>Game archive</h2><div class="actions"><button id="prev">Previous</button><button id="next">Next</button><button data-export="games">Export CSV</button></div></div><div id="archive"></div></article>
+ </section>
+ <section id="settings" hidden><article><h2>Workspace settings</h2><p id="root"></p>
+  <button id="storage">Switch data folder</button><p>Folder selection applies to this session. Use --data-dir to reopen a different folder.</p>
+  <div class="fields"><label>Theme<select id="theme"><option>dark</option><option>light</option></select></label><label>CPU threads for play and evaluation<input id="threads" type="number" min="1" max="32"></label><label>Log level<select id="level"><option>INFO</option><option>WARNING</option><option>DEBUG</option></select></label></div>
+  <button class="primary" id="saveSettings">Save settings</button></article><article><h2>System status</h2><div id="system"></div><p>Configure device, parallel workers and training thread limits on the Training page.</p></article></section>
+</main>
+<dialog id="promotion"><h2>Promote pawn</h2><div id="choices" class="actions"></div></dialog>
+<dialog id="viewer"><div class="heading"><h2>Game replay</h2><button id="close">Close</button></div><div class="board" id="reviewBoard"></div><div class="actions below"><button id="back">←</button><input id="scrub" type="range" min="0" aria-label="Replay ply"><button id="forward">→</button><button id="saveGame">Export PGN</button></div><pre id="pgn"></pre></dialog>
+<div id="toast" role="status" hidden></div>
+<script>/*script*/</script></body></html>
+

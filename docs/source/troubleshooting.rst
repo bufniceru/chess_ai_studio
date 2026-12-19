@@ -25,6 +25,14 @@ resources are bundled locally.
 CUDA is unavailable or out of memory
 ------------------------------------
 
+**CPU window** means the running interpreter loaded CPU PyTorch. If you
+already installed the GPU environment, choose :guilabel:`Training` →
+:guilabel:`Open CUDA window` and use the new window. A saved CUDA
+checkpoint can also run on CPU through :guilabel:`Improve latest` →
+:guilabel:`Device` → ``cpu``. Opening a window starts no training job.
+
+**CUDA device unavailable** means the CUDA build cannot access a GPU.
+
 Run ``nvidia-smi`` and use the exact :ref:`gpu-setup` launch command.
 Verify that ``doctor`` reports CUDA in that environment. Selecting the
 device in a CPU installation cannot load the CUDA libraries.

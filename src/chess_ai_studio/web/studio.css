@@ -475,6 +475,26 @@ article {
   grid-template-columns: repeat(2, minmax(0, 1fr))
 }
 
+.trainingHelp {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  line-height: 1.55
+}
+.trainingHelp summary { color: var(--accent); cursor: pointer }
+.trainingHelp b { color: var(--ink) }
+#trainForm :disabled { opacity: .65 }
+#trainForm label:has(input[type=checkbox]), label.inlineCheck {
+  flex-direction: row;
+  align-items: center;
+  min-height: 36px;
+  gap: 10px
+}
+.trainingPlan { background:var(--soft); border-radius:8px; padding:10px 14px; margin:12px 0; line-height:1.6 }
+.trainingPlan strong { color:var(--accent) }
+#runtimeBanner > div { flex: 1 1 360px }
+#runtimeBanner p { margin-bottom: 0 }
+#runtimeBanner h2 { color:var(--accent) }
+
 label {
   display: flex;
   flex-direction: column;

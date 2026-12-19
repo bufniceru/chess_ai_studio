@@ -22,16 +22,26 @@ def parser() -> argparse.ArgumentParser:
         "--data-dir", type=Path, default=Path(os.environ.get("CHESS_STUDIO_DATA", "data"))
     )
     modes = p.add_subparsers(dest="command")
-    modes.add_parser("desktop")
+    desktop = modes.add_parser("desktop")
+    desktop.add_argument("--training", action="store_true", help="Open the Training page")
     doctor = modes.add_parser("doctor")
     doctor.add_argument("--stockfish", type=Path)
     train = modes.add_parser("train")
     train.add_argument("--profile", choices=list(PROFILES), default="smoke")
+    train.add_argument(
+        "--improve",
+        action="store_true",
+        help="Apply improved training settings to the selected profile or checkpoint",
+    )
     restart = train.add_mutually_exclusive_group()
     restart.add_argument("--resume")
     restart.add_argument("--restore")
-    for field in TrainConfig.model_fields:
-        if field != "supervised_pretraining":
+    for field, info in TrainConfig.model_fields.items():
+        if info.annotation is bool:
+            train.add_argument(
+                "--" + field.replace("_", "-"), dest=field, action=argparse.BooleanOptionalAction
+            )
+        elif field != "supervised_pretraining":
             train.add_argument("--" + field.replace("_", "-"), dest=field)
     evaluation = modes.add_parser("evaluate")
     evaluation.add_argument("--checkpoint", default="latest")
@@ -42,7 +52,7 @@ def parser() -> argparse.ArgumentParser:
     evaluation.add_argument("--levels", nargs="+", type=int)
     for field in ("limit", "games", "simulations", "budget", "seed", "k"):
         evaluation.add_argument("--" + field)
-    for field in ("champion", "random_baseline", "glicko", "adaptive"):
+    for field in ("champion", "random_baseline", "glicko", "adaptive", "mate_guard"):
         evaluation.add_argument(
             "--" + field.replace("_", "-"), action=argparse.BooleanOptionalAction, default=None
         )
@@ -81,13 +91,17 @@ def execute(args: argparse.Namespace, store: Store) -> Row | list[Row] | None:
     if command == "train":
         resume = args.resume or args.restore
         c = (
-            TrainConfig.model_validate_json(store.checkpoint(resume)["config"])
+            TrainConfig.saved(store.checkpoint(resume)["config"])
             if resume
             else PROFILES[args.profile]
         )
         edits = {
             k: v for k, v in vars(args).items() if k in TrainConfig.model_fields and v is not None
         }
+        if args.improve or args.profile == "improved":
+            if args.device is not None:
+                c = TrainConfig.model_validate(c.model_dump() | {"device": args.device})
+            c = c.improved()
         return runner.execute(
             "train", dict(config=c.model_dump() | edits, resume=resume, branch=bool(args.restore))
         )
@@ -122,7 +136,7 @@ def execute(args: argparse.Namespace, store: Store) -> Row | list[Row] | None:
         return {"rows": count, "output": str(path)}
     from .desktop import launch
 
-    launch(store)
+    launch(store, training_page=getattr(args, "training", False))
     return None
 
 

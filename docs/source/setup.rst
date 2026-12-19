@@ -44,6 +44,23 @@ First five minutes
 Use an NVIDIA GPU
 -----------------
 
+If the separate GPU environment already exists, open :guilabel:`Training`
+→ :guilabel:`Open CUDA window` in the CPU desktop. The new window opens
+the same workspace on the Training page. Look for **CUDA ready** and
+your GPU name. Unsaved edits stay in the original window. You can also
+open this page directly from the project directory.
+
+.. code-block:: powershell
+
+   .\.local\cuda-venv\Scripts\chess-ai-studio.exe desktop --training
+
+Choose :guilabel:`Improve latest` to review settings for your existing
+checkpoint. Confirm that :guilabel:`Device` shows ``cuda`` and set
+the number of additional games before choosing :guilabel:`Continue with edits`.
+
+First-time CUDA setup
+^^^^^^^^^^^^^^^^^^^^^
+
 The default environment contains CPU PyTorch. The CUDA group uses CUDA
 13.2 wheels and requires a compatible NVIDIA driver. Keep a second
 environment so CPU and GPU sessions can coexist on disk.

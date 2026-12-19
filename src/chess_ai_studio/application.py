@@ -1,6 +1,9 @@
 """Validated desktop command service. Views receive data, never Python objects."""
 
 import logging
+import os
+import subprocess
+import sys
 import threading
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -29,6 +32,8 @@ class Command(Schema):
         "train",
         "restore",
         "continue",
+        "tune",
+        "open_cuda",
         "pause",
         "resume",
         "stop",
@@ -54,7 +59,8 @@ class Command(Schema):
     threads: int = Field(1, ge=1, le=32)
     color: Literal["white", "black"] = "white"
     move: str = Field("", max_length=5)
-    simulations: int = Field(32, ge=1, le=5000)
+    simulations: int = Field(128, ge=1, le=5000)
+    mate_guard: bool = True
     table: Literal["ratings", "metrics", "games", "game", "fen", "pgn"] = "ratings"
     offset: int = Field(0, ge=0, le=100000000)
 
@@ -68,7 +74,8 @@ class Play:
         self.board = chess.Board()
         self.white = True
         self.key = ""
-        self.simulations = 32
+        self.simulations = 128
+        self.mate_guard = True
 
     def _cancel(self) -> None:
         self.stop.set()
@@ -84,6 +91,7 @@ class Play:
         self.white = cmd.color == "white"
         self.key = row["id"]
         self.simulations = cmd.simulations
+        self.mate_guard = cmd.mate_guard
         self._search()
 
     def _search(self) -> None:
@@ -94,6 +102,7 @@ class Play:
         board = self.board.copy()
         key = self.key
         simulations = self.simulations
+        guard = self.mate_guard
 
         def choose() -> chess.Move:
             def check() -> None:
@@ -101,7 +110,7 @@ class Play:
                     raise InterruptedError
 
             model = load_model(self.store, key)
-            result = Search(model, simulations, check=check).run(board)
+            result = Search(model, simulations, check=check, mate_guard=guard).run(board)
             return result.choose(np.random.default_rng(0))
 
         self.future = self.pool.submit(choose)
@@ -156,11 +165,33 @@ class Play:
         self.pool.shutdown(cancel_futures=True)
 
 
+def cuda_python() -> Path | None:
+    """Find the sibling CUDA install only in the application's own source checkout."""
+    project = Path(__file__).resolve().parents[2]
+    env = project / ".local" / "cuda-venv"
+    if (
+        torch.version.cuda is not None
+        or env.resolve() == Path(sys.prefix).resolve()
+        or not (project / "src" / "chess_ai_studio" / "application.py").is_file()
+    ):
+        return None
+    python = env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    return python if python.is_file() and (env / "pyvenv.cfg").is_file() else None
+
+
 class Studio:
-    def __init__(self, store: Store, dialog: Callable[[str], str | None] | None = None):
+    def __init__(
+        self,
+        store: Store,
+        dialog: Callable[[str], str | None] | None = None,
+        *,
+        training_page: bool = False,
+    ):
         self.lock = threading.RLock()
         self.store = store
         self.dialog = dialog
+        self.training_page = training_page
+        self.cuda_window: subprocess.Popen | None = None
         self.jobs = Jobs(store)
         self.play = Play(store)
         self._times = psutil.cpu_times()
@@ -180,6 +211,9 @@ class Studio:
             root=str(self.store.root),
             profiles={k: c.model_dump() for k, c in PROFILES.items()},
             cuda=torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
+            cuda_launcher=cuda_python() is not None,
+            cuda_build=torch.version.cuda,
+            training_page=self.training_page,
             cores=psutil.cpu_count(),
             **self.snapshot(),
         )
@@ -231,6 +265,15 @@ class Studio:
             return self.snapshot()
         if action == "history":
             return self.history()
+        if action == "tune":
+            latest = self.store.checkpoint("latest")
+            saved = TrainConfig.saved(latest["config"])
+            return dict(
+                key=latest["id"],
+                games=latest["games"],
+                saved=saved.model_dump(),
+                improved=saved.improved().model_dump(),
+            )
         if action == "games":
             return {
                 "rows": self.store.rows(
@@ -272,13 +315,54 @@ class Studio:
     def _idle(self, cmd: Command) -> None:
         action = cmd.action
         settings = self.store.settings()
-        if action in ("train", "restore", "continue"):
+        if action == "open_cuda":
+            python = cuda_python()
+            if python is None:
+                raise ValueError("The separate CUDA environment is unavailable.")
+            if self.cuda_window and self.cuda_window.poll() is None:
+                raise ValueError("The CUDA window is already opening or open. Check the taskbar.")
+            # Use a new interpreter. CPU PyTorch is already imported in this window.
+            self.cuda_window = subprocess.Popen(
+                [
+                    str(python),
+                    "-I",
+                    "-m",
+                    "chess_ai_studio",
+                    "--data-dir",
+                    str(self.store.root),
+                    "desktop",
+                    "--training",
+                ],
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            )
+        elif action in ("train", "restore", "continue"):
             key = None
             config = cmd.config or TrainConfig()
             if action != "train":
                 row = self.store.checkpoint(cmd.key or "latest")
-                config = TrainConfig.model_validate_json(row["config"])
+                config = TrainConfig.saved(row["config"])
                 key = row["id"]
+                if action == "continue" and cmd.config is not None:
+                    if cmd.key != self.store.checkpoint("latest")["id"]:
+                        raise ValueError("The latest checkpoint changed. Load its settings again.")
+                    if any(
+                        getattr(config, k) != getattr(cmd.config, k)
+                        for k in ("channels", "blocks", "optimizer", "seed")
+                    ):
+                        raise ValueError("Checkpoint architecture, optimizer and seed must match")
+                    config = cmd.config
+            if config.device == "cuda" and not torch.cuda.is_available():
+                if cuda_python():
+                    raise ValueError(
+                        "This window uses CPU PyTorch. Choose Training → Open CUDA window."
+                    )
+                if torch.version.cuda is None:
+                    raise ValueError(
+                        "This window uses CPU PyTorch. Install the CUDA environment or select CPU."
+                    )
+                raise ValueError(
+                    "CUDA PyTorch cannot see an NVIDIA GPU. Check the driver or select CPU."
+                )
             self.jobs.start(
                 "train", dict(config=config.model_dump(), resume=key, branch=action == "restore")
             )

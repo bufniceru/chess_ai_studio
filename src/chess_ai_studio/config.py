@@ -1,5 +1,6 @@
 """Validated public settings shared by the GUI, CLI and job workers."""
 
+import json
 from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -25,6 +26,11 @@ class TrainConfig(Schema):
     alpha: float = Field(0.3, gt=0, le=10)
     warm_plies: int = Field(30, ge=0, le=1000)
     temperature: float = Field(1, ge=0.01, le=10)
+    mate_guard: bool = True
+    repetition_penalty: float = Field(0, ge=0, le=0.95)
+    tactical_fraction: float = Field(0, ge=0, le=0.5)
+    partner_factor: int = Field(1, ge=1, le=4)
+    auto_tune: bool = False
     max_plies: int = Field(0, ge=0, le=20000)
     optimizer: Literal["AdamW", "SGD"] = "AdamW"
     lr: float = Field(0.001, gt=0, le=1)
@@ -36,6 +42,39 @@ class TrainConfig(Schema):
     save_every: int = Field(100, ge=1, le=100000)
     supervised_pretraining: Literal[False] = False
 
+    @model_validator(mode="after")
+    def check_training(self) -> Self:
+        if self.tactical_fraction and not self.mate_guard:
+            raise ValueError("Tactical replay requires the mate guard")
+        if self.simulations * self.partner_factor > 100_000:
+            raise ValueError("Partner search cannot exceed 100,000 simulations")
+        return self
+
+    @classmethod
+    def saved(cls, payload: str) -> Self:
+        """Preserve pre-guard self-play for unedited continuations of older runs."""
+        return cls.model_validate({"mate_guard": False, **json.loads(payload)})
+
+    def improved(self) -> Self:
+        """Apply the same training recipe to a new or restored network."""
+        return type(self).model_validate(
+            self.model_dump()
+            | dict(
+                simulations=64,
+                batch=64,
+                capacity=100_000,
+                lr=0.0005,
+                updates=4,
+                update_every=1,
+                warm_plies=40,
+                mate_guard=True,
+                repetition_penalty=0.8,
+                tactical_fraction=0.25,
+                auto_tune=True,
+                workers=max(self.workers, 4) if self.device == "cuda" else self.workers,
+            )
+        )
+
 
 PROFILES = {
     "smoke": TrainConfig(),
@@ -46,9 +85,11 @@ PROFILES = {
         blocks=6, channels=96, simulations=128, batch=128, capacity=500_000, games=10000
     ),
 }
+PROFILES["improved"] = PROFILES["starter"].improved()
 
 
 class Benchmark(Schema):
+    mate_guard: bool = True
     games: int = Field(100, ge=2, le=10000, multiple_of=2)
     levels: tuple[int, ...] = ()
     limit: Literal["nodes", "depth", "time"] = "nodes"

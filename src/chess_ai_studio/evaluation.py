@@ -153,7 +153,9 @@ def opening(seed: int, pair: int) -> chess.Board:
 
 class Agent:
     def __init__(self, store: Store, key: str, c: Benchmark, check: Check):
-        self.search = Search(load_model(store, key), c.simulations, check=check)
+        self.search = Search(
+            load_model(store, key), c.simulations, check=check, mate_guard=c.mate_guard
+        )
         self.rng = np.random.default_rng(c.seed)
 
     def move(self, board: chess.Board) -> chess.Move:
@@ -177,6 +179,7 @@ class Tournament:
         self.job = jobs[0]
         self.row = store.checkpoint(self.job["checkpoint"])
         request = json.loads(self.job["request"])
+        request.setdefault("mate_guard", False)
         self.opponent = request.pop("opponent", None)
         self.champion = request.pop("champion_id", None)
         self.c = Benchmark.model_validate(request)
@@ -287,6 +290,8 @@ class Tournament:
             "hardware": [platform.platform(), platform.processor(), os.cpu_count()],
             "torch": str(torch.__version__),
         }
+        if c.mate_guard:
+            spec.update(version=2, mate_guard=True)
         encoded = json.dumps(spec, sort_keys=True)
         protocol = hashlib.sha256(encoded.encode()).hexdigest()[:16]
         if self.job["protocol"] and self.job["protocol"] != protocol:

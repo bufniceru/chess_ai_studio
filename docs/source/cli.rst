@@ -33,6 +33,22 @@ or ``--restore`` the saved configuration takes the profile's place. Flags
 such as ``--games`` and ``--batch`` can override it. Architecture, optimizer
 type and seed must match. See :doc:`parameters` for the remaining flags.
 
+To try :ref:`improve-latest` with a higher-search partner, use the first
+command for CPU or the second for an already installed CUDA environment.
+These commands immediately train the latest checkpoint in the terminal.
+For a desktop preview use the third command on its own.
+
+.. code-block:: powershell
+
+   .\.venv\Scripts\chess-ai-studio.exe train --resume latest --improve --device cpu --games 10 --partner-factor 2
+   .\.local\cuda-venv\Scripts\chess-ai-studio.exe train --resume latest --improve --device cuda --games 10 --partner-factor 2
+   .\.local\cuda-venv\Scripts\chess-ai-studio.exe desktop
+
+Flags override the improved settings. Use ``--no-auto-tune`` to keep
+the schedule fixed. For a fresh model use ``train --profile improved``.
+Check the ID before using ``latest``. A successful continuation saves
+the new settings, including the additional game count.
+
 .. code-block:: powershell
 
    uv run chess-ai-studio train --profile starter --games 1000 --workers 2

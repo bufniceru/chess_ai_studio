@@ -48,7 +48,10 @@ From a button to a training step
 #. ``Runner`` builds a ``Trainer``. Each self-play thread owns a board and
    search tree. A frozen network is shared for the group. With several
    games in flight, ``Batcher`` collects up to 16 pending network requests.
-   Its inference batch is independent of the optimizer batch.
+   A batch dispatches as soon as every active worker has a pending leaf
+   or the one-millisecond collection deadline expires. Workers leave
+   the count as their games finish. This batch is independent of the
+   optimizer batch.
 #. The coordinator waits for the group's games and consumes them in game
    number order. For each completed game it appends the trajectory and runs
    any updates due. It then commits the group and any scheduled benchmark.

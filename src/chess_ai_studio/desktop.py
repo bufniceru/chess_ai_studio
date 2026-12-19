@@ -4,6 +4,7 @@ import base64
 import hashlib
 from importlib.resources import files
 
+import torch
 import webview
 
 from .application import Bridge, Studio
@@ -26,7 +27,7 @@ def document() -> str:
     )
 
 
-def launch(store: Store) -> None:
+def launch(store: Store, *, training_page: bool = False) -> None:
     def select(kind: str) -> str | None:
         if window is None:
             raise RuntimeError("The desktop window has closed")
@@ -34,9 +35,10 @@ def launch(store: Store) -> None:
         selection = window.create_file_dialog(mode, allow_multiple=False)
         return str(selection[0]) if selection else None
 
-    studio = Studio(store, select)
+    studio = Studio(store, select, training_page=training_page)
+    runtime = "CUDA" if torch.cuda.is_available() else "CPU"
     window = webview.create_window(
-        "Chess AI Studio",
+        f"Chess AI Studio · {runtime}",
         html=document(),
         js_api=Bridge(studio),
         width=1390,

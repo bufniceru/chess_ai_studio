@@ -1,11 +1,12 @@
 """Seeded self-play, disk replay, optimization and restartable training."""
 
 import logging
+import math
 import random
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import chess
@@ -38,6 +39,33 @@ class Trajectory:
     states: list[State]
     targets: list[tuple[list[int], State]]
     outcome: chess.Outcome
+    tactics: list[int] = field(default_factory=list)
+
+
+def training_window(
+    store: Store, run: str, games: int, config: TrainConfig
+) -> tuple[TrainConfig, Row]:
+    """Derive a stable plan from the preceding complete block of 100 self-play games."""
+    end = games // 100 * 100
+    if not config.auto_tune or not end:
+        return config, {}
+    row = store.rows(
+        """SELECT count(*) AS games, avg(plies) AS length,
+                  avg(reason='THREEFOLD_REPETITION') AS repetition
+           FROM games WHERE run=? AND source='self' AND ordinal>? AND ordinal<=?""",
+        (run, end - 100, end),
+    )[0]
+    if row["games"] != 100:
+        return config, {}
+    # Aim for one ordinary sample per generated ply, with a bounded compute increase.
+    needed = math.ceil(
+        row["length"] * config.update_every / (config.batch * (1 - config.tactical_fraction))
+    )
+    changes = {"updates": max(config.updates, min(8, needed))}
+    if row["repetition"] >= 0.5:
+        changes["repetition_penalty"] = min(0.95, config.repetition_penalty + 0.15)
+        changes["warm_plies"] = min(1000, config.warm_plies + 10)
+    return config.model_copy(update=changes), {"through": end, **row}
 
 
 def play(
@@ -48,26 +76,41 @@ def play(
     position = Position(board)
     states = []
     targets = []
-    search = Search(model, c.simulations, c.cpuct, check)
+    tactics = []
+    # Both sides use this group's frozen weights. The deeper side alternates colors.
+    searches = {
+        side: Search(
+            model,
+            c.simulations * (c.partner_factor if side == bool(number % 2) else 1),
+            c.cpuct,
+            check,
+            mate_guard=c.mate_guard,
+            repetition_penalty=c.repetition_penalty,
+        )
+        for side in chess.COLORS
+    }
     while not (outcome := position.outcome()):
         check()
         if c.max_plies and board.ply() >= c.max_plies:
             raise ValueError(
                 "Move limit reached. Unfinished game excluded. Raise the limit or use zero."
             )
-        result = search.run(board, rng, c.noise, c.alpha)
+        result = searches[board.turn].run(board, rng, c.noise, c.alpha)
+        if result.tactical:
+            tactics.append(board.ply())
         states.append(position.encode())
         targets.append(([action(m, board.turn) for m in result.moves], result.policy))
         board.push(result.choose(rng, c.temperature if board.ply() < c.warm_plies else 0))
         if board.ply() % 10 == 0:
             emit("position", {"game": number, "ply": board.ply(), "fen": board.fen()})
-    return Trajectory(board, states, targets, outcome)
+    return Trajectory(board, states, targets, outcome, tactics)
 
 
 @dataclass
 class Shard:
     key: str
     length: int
+    tactics: list[int] | None = None
 
 
 class Replay:
@@ -99,8 +142,9 @@ class Replay:
                 indices=indices,
                 policy=policy,
                 value=value,
+                tactics=np.asarray(game.tactics, dtype=np.int32),
             )
-        shard = Shard(key, len(board))
+        shard = Shard(key, len(board), game.tactics)
         self.shards.append(shard)
         return shard
 
@@ -113,12 +157,33 @@ class Replay:
             removed.append(old)
         return removed
 
+    def exercises(self, start: int) -> list[int]:
+        """Return tactical ply offsets inside the live replay window, including after resume."""
+        base = 0
+        indices = []
+        for shard in self.shards:
+            if base + shard.length > start:
+                if shard.tactics is None:
+                    with np.load(self.folder / f"{shard.key}.npz", allow_pickle=False) as data:
+                        shard.tactics = data["tactics"].tolist() if "tactics" in data else []
+                indices.extend(base + i for i in shard.tactics if base + i >= start)
+            base += shard.length
+        return indices
+
     def sample(
-        self, batch: int, rng: np.random.Generator, device: str
+        self, batch: int, rng: np.random.Generator, device: str, tactical_fraction: float = 0
     ) -> tuple[Tensor, Tensor, Tensor, Tensor]:
         ends = np.cumsum([s.length for s in self.shards])
         n = int(ends[-1])
-        picks = rng.integers(max(0, n - self.capacity), n, size=batch)
+        start = max(0, n - self.capacity)
+        picks = rng.integers(start, n, size=batch)
+        quota = int(batch * tactical_fraction)
+        if quota:
+            exercises = self.exercises(start)
+            # Never fill a whole exercise quota with the same lone mate.
+            count = min(quota, len(exercises))
+            if count:
+                picks[:count] = rng.choice(exercises, size=count, replace=False)
         groups = np.searchsorted(ends, picks, side="right")
         boards = np.empty((batch, PLANES, 8, 8), dtype=np.float32)
         policy = np.zeros((batch, SIZE), dtype=np.float32)
@@ -234,7 +299,9 @@ class Trainer:
 
     def update(self) -> tuple[float, float]:
         self.net.train()
-        x, p, z, mask = self.replay.sample(self.c.batch, self.rng, self.c.device)
+        x, p, z, mask = self.replay.sample(
+            self.c.batch, self.rng, self.c.device, self.c.tactical_fraction
+        )
         self.opt.zero_grad(set_to_none=True)
         policy, value = losses(*self.net(x), p, z, mask)
         (policy + value).backward()
@@ -357,21 +424,39 @@ class Trainer:
             ):
                 raise ValueError("Use restore to branch from an older checkpoint")
             target = self.games + self.c.games
+            window = -1
+            c = self.c
             with ThreadPoolExecutor(max_workers=self.c.workers) as pool:
                 while self.games < target:
                     self.check()
                     start = time.monotonic()
-                    c = self.c
+                    if window != self.games // 100:
+                        window = self.games // 100
+                        c, evidence = training_window(self.store, self.run_id, self.games, self.c)
+                        self.emit(
+                            "schedule",
+                            dict(
+                                updates=c.updates,
+                                warm_plies=c.warm_plies,
+                                repetition_penalty=c.repetition_penalty,
+                                partner_factor=c.partner_factor,
+                                evidence=evidence,
+                                device=c.device,
+                                workers=c.workers,
+                            ),
+                        )
                     count = min(
                         c.workers,
                         target - self.games,
+                        100 - self.games % 100 if c.auto_tune else c.workers,
                         *[n - self.games % n for n in (c.benchmark_every, c.save_every)],
                     )
                     engine = Inference(self.net, c.device)
-                    batcher = Batcher(engine) if count > 1 else None
+                    batcher = Batcher(engine, count) if count > 1 else None
+                    futures = []
                     try:
-                        futures = [
-                            pool.submit(
+                        for i in range(count):
+                            future = pool.submit(
                                 play,
                                 batcher or engine,
                                 c,
@@ -379,8 +464,9 @@ class Trainer:
                                 self.check,
                                 self.emit,
                             )
-                            for i in range(count)
-                        ]
+                            futures.append(future)
+                            if batcher:
+                                future.add_done_callback(batcher.retire)
                         games = [f.result() for f in futures]
                     finally:
                         if batcher:
@@ -399,6 +485,9 @@ class Trainer:
                             for _ in range(c.updates):
                                 self.check()
                                 stats["policy"], stats["value"] = self.update()
+                    stats["tactics"] = sum(len(g.tactics) for g in games)
+                    if batcher:
+                        stats["inference_batch"] = batcher.mean_batch
                     seconds = time.monotonic() - start
                     positions = sum(s.length for _, s in records)
                     stats.update(seconds=seconds, positions=positions, speed=positions / seconds)

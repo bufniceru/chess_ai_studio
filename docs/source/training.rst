@@ -35,6 +35,13 @@ Built-in profiles
      - |starter-batch|
      - |starter-capacity|
      - |starter-games|
+   * - improved
+     - |improved-blocks|
+     - |improved-channels|
+     - |improved-simulations|
+     - |improved-batch|
+     - |improved-capacity|
+     - |improved-games|
    * - extended
      - |extended-blocks|
      - |extended-channels|
@@ -46,6 +53,8 @@ Built-in profiles
 Simulations are counted per move. Replay capacity is measured in positions.
 
 **Smoke** checks the pipeline. **Starter** is a useful first experiment.
+**Improved** enables extra replay updates, targeted tactics and automatic
+adjustments. It also doubles the starter search effort.
 **Extended** increases the network, search effort and storage together.
 Choose the profile first, then edit its fields. A profile describes the
 cost of training, with no guaranteed playing strength.
@@ -74,6 +83,10 @@ Which button should I use?
      - Most recently saved checkpoint
      - Reloads its configuration, weights, optimizer, random states and
        replay index. Adds its saved number of games.
+   * - **Improve latest**
+     - Most recently saved checkpoint
+     - Opens an editable continuation. Select **Saved** to start with the
+       previous values. **Continue with edits** starts the work.
    * - **Restore & train**
      - A selected checkpoint
      - Starts a new branch immediately. Keeps the saved counters and
@@ -82,8 +95,10 @@ Which button should I use?
 .. important::
 
    **Continue latest** uses the configuration stored in the checkpoint.
-   Editing the Training form affects a new run. To change the number of
-   additional games on a continuation, use ``train --resume`` from the CLI.
+   A checkpoint saved before the mate guard was introduced keeps it off
+   for an unedited continuation. **Improved** enables it for training.
+   For a different number of games, choose **Improve latest**, select
+   **Saved**, edit **Games**, then choose **Continue with edits**.
 
 For a starter run at 1,000 games, **Continue latest** normally adds another
 1,000. If you stopped at 640 and want to reach exactly 1,000, add 360.
@@ -99,6 +114,57 @@ training job before starting another writer.
 The most recent model can differ from the champion. Evaluation measures
 the saved model. It does not update the weights. See :ref:`champion` for
 the promotion test.
+
+.. _improve-latest:
+
+.. index:: Improve latest, partner factor, auto tune
+
+Improve an existing model
+-------------------------
+
+#. When idle, open :guilabel:`Training` → :guilabel:`Improve latest`.
+   Check the model ID and game count. The preview leaves the run untouched.
+#. Choose :guilabel:`Improved` to apply the new settings. This preserves
+   the network shape, optimizer type, seed, replay history and counters.
+   Start with 10 additional games to measure speed, then continue with
+   the number of games left to your target.
+#. Check :guilabel:`Device`. For CUDA, launch the :ref:`GPU environment <gpu-setup>`.
+   The preset selects at least four workers for CUDA. If memory is tight,
+   reduce workers or batch size. A single worker bypasses inference batching.
+#. For an optional training partner with more search, set :guilabel:`Partner
+   factor` to 2. A factor of 1 keeps equal search budgets. Both sides use
+   the same frozen weights. The deeper search plays White on odd-numbered
+   games and Black on even ones. Both sides supply visit targets.
+   Additional simulations do not guarantee a stronger opponent.
+#. Select :guilabel:`Continue with edits`. The session panel shows actual
+   settings, the mean inference batch size for parallel games, and tactical
+   positions discovered in the latest group.
+
+The improved preset sets 64 simulations, a 100,000-position replay window,
+batch size 64, four updates per game, learning rate 0.0005, 40 warm plies,
+mate guard on, repetition penalty 0.8 and tactical fraction 0.25.
+An ordinary game therefore triggers 256 sampled positions, including up
+to 64 reserved :ref:`tactical examples <tactics>`. Positions may recur
+across updates.
+
+**Auto tune** recalculates settings at each multiple of 100 games. It uses
+the preceding complete block of 100 self-play games in this run. Branches
+without a complete block keep the configured settings. For mean length
+:math:`L` in plies, update interval :math:`I`, batch size :math:`B`,
+tactical fraction :math:`f` and configured update count :math:`U`, it uses
+
+.. math::
+
+   U_{\mathrm{effective}} =
+     \max\left(U,\min\left(8,\left\lceil\frac{L I}{B (1-f)}\right\rceil\right)\right).
+
+This aims for one ordinary draw from replay per new position, with a cap
+of eight on automatic increases. The configured update count is a floor.
+If at least half the block ended by threefold repetition, the trainer adds
+0.15 to the repetition penalty and 10 warm plies, capped at 0.95 and 1,000.
+Each block starts from the configured values so the changes do not compound.
+The evaluation protocol stays fixed. Use :guilabel:`Saved` and disable
+automatic tuning to isolate changes in a controlled trial.
 
 .. _game-end:
 

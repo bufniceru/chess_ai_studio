@@ -5,7 +5,7 @@ Find a control by its label or CLI flag. The **bold** entry is the
 default, followed by its accepted range or choices. Sphinx reads these
 values from the application's validation models at build time. Training
 defaults refer to **smoke**. The :ref:`profiles` table shows which values
-starter and extended replace.
+the other profiles replace.
 
 .. contents:: Jump to a control group
    :local:
@@ -108,6 +108,21 @@ and visit distribution interact.
      - Zero allows normal termination. A positive safety limit stops
        the job at an unfinished game and discards the group. Leave it
        at zero to avoid interruptions in long games.
+   * - Mate guard ``--mate-guard``
+     - |train.mate_guard|
+     - Takes a mate in one when available. Excludes moves allowing mate
+       on the next reply if a safe alternative exists. Adds rule checks
+       per move. Set tactical fraction to zero before disabling it.
+   * - Repetition penalty ``--repetition-penalty``
+     - |train.repetition_penalty|
+     - Reduces the prior for returning to a previous position. With 0.8
+       a returning move keeps 20% of its prior before normalization.
+       Useful for repeated shuffles. A draw can still be the best result.
+   * - Partner factor ``--partner-factor``
+     - |train.partner_factor|
+     - Multiples of the usual simulations for one side, alternating colors
+       each game. Try 2 with 64 simulations for a 128-visit partner.
+       The product cannot exceed 100,000. Extra search costs time.
 
 .. _optimizer-settings:
 
@@ -165,6 +180,16 @@ Replay and optimization
      - |train.supervised_pretraining|
      - Disabled in the schema. There is no flag or form control for
        training on external examples.
+   * - Tactical fraction ``--tactical-fraction``
+     - |train.tactical_fraction|
+     - Reserves a fraction of each batch for :ref:`tactical exercises <tactics>`.
+       Requires the mate guard. The rest of the batch uses ordinary replay.
+       High fractions reduce the number of ordinary samples.
+   * - Auto tune ``--auto-tune``
+     - |train.auto_tune|
+     - Uses the previous 100 self-play games to adjust update count and
+       exploration. See :ref:`improve-latest`. Disable it for trials
+       that require fixed hyperparameters.
 
 **Example.** With update every 4, updates 3 and batch size 64, a run from
 zero through 100 games has 25 triggers, 75 optimizer steps and 4,800
@@ -243,6 +268,11 @@ anchor and when additional games run.
      - |eval.champion|
      - Adds a duel when the incumbent differs. A manual comparison
        uses the selected game count. Only scheduled duels can promote.
+   * - Mate guard ``--mate-guard``
+     - |eval.mate_guard|
+     - Controls rule checks for both neural players. A new workspace
+       uses the guard. Saved legacy protocols keep it off. Changing
+       this option creates a different reference series.
    * - Random baseline ``--random-baseline``
      - |eval.random_baseline|
      - Adds 20 games against uniformly sampled legal moves. Useful when
@@ -303,9 +333,13 @@ Desktop and interactive play
      - **white** · white / black
      - Sets board orientation and who moves first.
    * - Play AI simulations
-     - **32** · 1 to 5,000
+     - **128** · 1 to 5,000
      - Sets the search effort for the opponent in the new game. This
        setting has no effect on future training or benchmarks.
+   * - Play AI mate guard
+     - **on**
+     - Uses the same tactical checks as self-play. Uncheck for an
+       unassisted game against a checkpoint.
 
 .. _tuning:
 

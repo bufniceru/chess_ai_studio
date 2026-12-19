@@ -2,6 +2,7 @@
 
 import queue
 import threading
+import time
 from concurrent.futures import Future
 from typing import Protocol
 
@@ -86,11 +87,22 @@ class Inference:
 class Batcher:
     """Combine pending leaves from independent searches without sharing search state."""
 
-    def __init__(self, engine: Inference):
+    def __init__(self, engine: Inference, workers: int = 16):
         self.engine = engine
+        self.active = workers
+        self.lock = threading.Lock()
+        self.batches = self.positions = 0
         self.requests: queue.Queue[tuple[State, Future[Prediction]] | None] = queue.Queue()
         self.thread = threading.Thread(target=self._serve, daemon=True)
         self.thread.start()
+
+    @property
+    def mean_batch(self) -> float:
+        return self.positions / max(1, self.batches)
+
+    def retire(self, _future: object) -> None:
+        with self.lock:
+            self.active -= 1
 
     def predict(self, state: State) -> Prediction:
         future: Future[Prediction] = Future()
@@ -100,9 +112,14 @@ class Batcher:
     def _serve(self) -> None:
         while (item := self.requests.get()) is not None:
             group = [item]
-            while len(group) < 16:
+            # One deadline for the whole batch. A blocked game can have only one
+            # outstanding leaf, so dispatch immediately once all live games arrive.
+            deadline = time.monotonic() + 0.001
+            with self.lock:
+                target = min(self.active, 16)
+            while len(group) < target:
                 try:
-                    other = self.requests.get(timeout=0.001)
+                    other = self.requests.get(timeout=max(0, deadline - time.monotonic()))
                 except queue.Empty:
                     break
                 if other is None:
@@ -111,6 +128,8 @@ class Batcher:
                 group.append(other)
             try:
                 results = self.engine.batch([s for s, _ in group])
+                self.batches += 1
+                self.positions += len(group)
                 for (_, f), result in zip(group, results, strict=True):
                     f.set_result(result)
             except Exception as exc:

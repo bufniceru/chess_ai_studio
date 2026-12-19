@@ -1,5 +1,9 @@
 import time
 from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+import torch
 
 from chess_ai_studio.application import Bridge, Studio
 from chess_ai_studio.config import TrainConfig
@@ -24,6 +28,53 @@ def test_bridge_validation_and_assets(store: Store) -> None:
         html = document()
         assert "SCRIPT_HASH" not in html and "https://" not in html
         assert "pywebviewready" in html and "script-src 'sha256-" in html
+    finally:
+        studio.close()
+
+
+def test_cpu_window_can_open_cuda_training(store: Store, monkeypatch: pytest.MonkeyPatch) -> None:
+    python = store.root.parent / "cuda test" / "Scripts" / "python.exe"
+    monkeypatch.setattr("chess_ai_studio.application.cuda_python", lambda: python)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    studio = Studio(store)
+    launcher = Mock()
+    launcher.return_value.poll.return_value = None
+    monkeypatch.setattr("chess_ai_studio.application.subprocess.Popen", launcher)
+    bridge = Bridge(studio)
+    try:
+        info = bridge.request({"action": "init"})["data"]
+        assert info["cuda_launcher"] and not info["cuda"]
+        error = bridge.request({"action": "train", "config": {"device": "cuda"}})
+        assert not error["ok"] and "Open CUDA window" in error["error"]
+        assert not bridge.request({"action": "open_cuda", "path": "other.exe"})["ok"]
+        launcher.assert_not_called()
+        assert bridge.request({"action": "open_cuda"})["ok"]
+        assert launcher.call_args.args[0] == [
+            str(python),
+            "-I",
+            "-m",
+            "chess_ai_studio",
+            "--data-dir",
+            str(store.root),
+            "desktop",
+            "--training",
+        ]
+        assert not bridge.request({"action": "open_cuda"})["ok"]
+        launcher.assert_called_once()
+        assert not studio.jobs.poll()["active"]
+        assert not store.rows("SELECT * FROM checkpoints")
+    finally:
+        studio.close()
+
+
+def test_cpu_window_without_installed_cuda(store: Store, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("chess_ai_studio.application.cuda_python", lambda: None)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    studio = Studio(store, training_page=True)
+    try:
+        info = studio.init()
+        assert info["training_page"] and not info["cuda_launcher"]
+        assert not Bridge(studio).request({"action": "open_cuda"})["ok"]
     finally:
         studio.close()
 

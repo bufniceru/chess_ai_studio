@@ -1,4 +1,4 @@
-# Training and benchmark protocol v1
+# Training and benchmark protocols
 
 The [Sphinx guide](README.md) includes worked examples of [tree search and optimization](source/learning.rst) and [rating intervals and promotion](source/ratings.rst).
 
@@ -27,7 +27,11 @@ The residual trunk uses 3×3 convolutions, group normalization and ReLU. A point
 
 Each simulation descends by maximizing `-Q_child + c × prior × sqrt(N_parent + 1) / (1 + N_child)`. Unvisited values start at zero. Expansion applies stable softmax over legal actions only. Terminal rewards are +1, 0 or -1. Every edge reverses perspective during backup. Self-play mixes Dirichlet noise into root priors and samples visit proportions raised to the reciprocal temperature for the first 30 plies by default. Thereafter it chooses the largest visit count. Benchmarks and human play use greedy search without noise.
 
+The optional root guard keeps mating moves when available. Otherwise, when at least one move avoids an immediate mating reply, it removes moves that concede one. Terminal draws are safe. The self-play repetition penalty multiplies the priors of moves returning to a previous position by `1 − penalty` before renormalizing. The optional higher-search partner plays White on odd games and Black on even ones, multiplying the simulation count on its own turns. Both colors use the same frozen network.
+
 Completed games contribute state, sparse normalized visit targets, complete legal support and final outcome from each position's perspective. Replay stores bit-packed binary planes, the exact floating halfmove plane and sparse actions in compressed NumPy files. Uniform sampling with replacement uses the newest configured number of positions. Whole-game retention may keep a prefix of one older shard on disk outside the sampling window.
+
+Self-play games tag mate-in-one and avoidable immediate loss positions by ply. The tactical quota replaces up to `floor(batch × fraction)` draws with distinct tagged positions inside the same window. Legacy shards stay usable for ordinary replay. Automatic tuning uses complete 100-game blocks of training results. It derives effective updates and exploration from mean game length and repetition rate as described in the [training guide](source/training.rst).
 
 Training minimizes legal cross-entropy plus mean squared value error with gradient norm clipping. AdamW is the default and SGD is selectable. The learning rate decays by 10% every 10,000 updates. No external positions, evaluations or opponent moves are admitted into the replay API. The reserved supervised pretraining flag accepts only false.
 
@@ -40,6 +44,8 @@ A training run has a single writer. A checkpoint records the configuration, enco
 Pause keeps in-flight work in memory. Stop and close cancel work at search or update boundaries. Resume restores committed progress. Older checkpoints branch into a new run with fresh replay so later samples cannot leak backwards.
 
 ## Evaluation and uncertainty
+
+The original v1 protocol has no mate guard. The v2 protocol enables the guard for all neural players in a match, including both sides of a duel. Legacy settings and pending jobs missing this flag use v1. Changing the guard deliberately creates a separate series.
 
 An independent candidate is loaded from disk for evaluation. Desktop training and matches run outside the window process. Scheduled evaluation suspends training until the benchmark completes or reports a recoverable failure. Each completed evaluation game commits individually. Retry restores the same ordinal, seed schedule and model. Match data never enters the training table.
 

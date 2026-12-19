@@ -27,25 +27,41 @@
   <article><div class="heading"><h2>Recent games</h2><button data-page="library" class="link">View all ↗</button></div><div id="recent"></div></article>
  </section>
  <section id="training" hidden>
+  <article class="heading" id="runtimeBanner">
+   <div><h2 id="runtimeName"></h2><p id="runtimeHelp"></p></div>
+   <button id="openCuda" class="primary" hidden>Open CUDA window</button>
+  </article>
   <article><div class="heading"><h2>Training session</h2><div class="actions" id="trainControls"></div></div>
    <div id="trainProgress"></div><div id="trainingChart"></div></article>
-  <article><div class="heading"><h2>Experiment configuration</h2><label>Profile<select id="profile"><option>smoke</option><option>starter</option><option>extended</option></select></label></div>
+  <article><div class="heading"><h2 id="configTitle">Experiment configuration</h2>
+    <div class="actions"><button id="improve">Improve latest</button>
+     <label id="profileLabel">Profile<select id="profile"><option>smoke</option><option>starter</option><option>improved</option><option>extended</option></select></label>
+     <label id="recipeLabel" hidden>Starting settings<select id="recipe"><option value="improved">Improved</option><option value="saved">Saved</option></select></label></div></div>
+   <p id="configNote"></p>
    <div class="fields" id="trainForm"></div>
-   <p>New runs start from random weights. Only completed self-play games enter replay. A move limit of zero allows natural termination.</p>
-   <div class="actions"><button class="primary" id="start">Start new run</button><button id="continue">Continue latest</button></div></article>
+   <details class="trainingHelp"><summary>How do the learning controls work?</summary>
+    <p><b>Mate guard</b> takes immediate mates and avoids losing in one reply when possible. <b>Tactical fraction</b> reserves part of each batch for those decisions. Use zero to disable extra practice.</p>
+    <p><b>Repetition penalty</b> reduces the prior on a return to a previous position. <b>Partner factor</b> multiplies one side’s search effort and alternates colors. Set 1 for equal budgets or 2 for double search.</p>
+    <p><b>Auto tune</b> uses the previous 100 self-play games to adjust updates, warm plies and the repetition penalty. Multiple workers share inference batches. More search and updates cost time.</p>
+   </details>
+   <div class="actions below"><button class="primary" id="start">Start new run</button><button id="continue">Continue latest</button>
+    <button class="primary" id="applyTune" hidden>Continue with edits</button><button id="cancelTune" hidden>Cancel edits</button></div></article>
   <article><div class="heading"><h2>Activity log</h2><span class="tag">Latest 80 events</span></div><pre id="log"></pre></article>
  </section>
  <section id="play" hidden><div class="split">
   <article><div class="heading"><h2 id="turn">Your board</h2><span class="tag" id="side"></span></div>
   <div class="board" id="playBoard" aria-label="Chess board"></div><div class="actions below"><button id="undo">Undo turn</button><button data-export="fen">Export FEN</button><button data-export="pgn">Export PGN</button></div></article>
   <div class="stack"><article><h2>Play against a checkpoint</h2><label>Opponent<select id="playKey"></select></label>
-   <div class="fields two"><label>Your color<select id="color"><option>white</option><option>black</option></select></label><label>Simulations<input type="number" id="playSims" min="1" max="5000" value="32"></label></div><button id="new" class="primary">New game</button>
+   <div class="fields two"><label>Your color<select id="color"><option>white</option><option>black</option></select></label><label>Simulations<input type="number" id="playSims" min="1" max="5000" value="128"></label></div>
+   <label class="inlineCheck"><input type="checkbox" id="playGuard" checked>Mate guard</label>
+   <p>★ marks the champion. Choose the highest game count in your run to test its latest training.</p>
+   <button id="new" class="primary">New game</button>
    <p id="playModel"></p></article><article class="grow"><h2>Move list</h2><div id="notation"></div><small id="fen"></small></article></div>
  </div></section>
  <section id="evaluation" hidden>
   <article><div class="heading"><h2>Stockfish engine</h2><div class="actions"><button id="choose">Choose executable</button><button id="probe">Check options</button></div></div><p id="path"></p><div id="discovery"></div></article>
   <article><div class="heading"><h2>Reference protocol</h2><span class="tag">Paired colors</span></div>
-   <div class="fields" id="evalForm"></div><p>Leave levels blank to discover up to five. Enter specific Elo settings separated by commas. Scheduled benchmarks pause training. Changing the fixed anchor requires a new branch.</p>
+   <div class="fields" id="evalForm"></div><p>Leave levels blank to discover up to five. Enter specific Elo settings separated by commas. Mate guard changes the rating series. Use Run now to test it separately. Changing the fixed scheduled benchmark requires a new branch.</p>
    <div class="fields two"><label>Candidate<select id="candidate"></select></label><label>Opponent<select id="against"></select></label></div>
    <div class="actions"><button class="primary" id="evaluate">Run now</button><button id="saveProtocol">Save protocol</button><div id="evalControls" class="actions"></div></div><div id="evalProgress"></div></article>
   <article><h2>Matches &amp; pending jobs</h2><div id="jobs"></div></article>
@@ -71,4 +87,3 @@
 <dialog id="viewer"><div class="heading"><h2>Game replay</h2><button id="close">Close</button></div><div class="board" id="reviewBoard"></div><div class="actions below"><button id="back">←</button><input id="scrub" type="range" min="0" aria-label="Replay ply"><button id="forward">→</button><button id="saveGame">Export PGN</button></div><pre id="pgn"></pre></dialog>
 <div id="toast" role="status" hidden></div>
 <script>/*script*/</script></body></html>
-

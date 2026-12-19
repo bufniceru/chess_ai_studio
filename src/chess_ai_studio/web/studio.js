@@ -8,6 +8,7 @@ const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({
   "'": "&#39;"
 } [c]));
 const short = id => id?.slice(0, 8) || "—";
+const countLabel = (n, name) => `${fmt(n)} ${name}${n === 1 ? "" : "s"}`;
 const fmt = (n, d = 0) => n == null ? "—" : Number(n).toLocaleString(undefined, {
   maximumFractionDigits: d
 });
@@ -191,6 +192,12 @@ const labels = {
   decay: "Weight decay",
   clip: "Gradient clip",
   simulations: "Simulations / move",
+  mate_guard: "Mate guard",
+  repetition_penalty: "Repetition penalty",
+  tactical_fraction: "Tactical fraction",
+  partner_factor: "Partner factor",
+  auto_tune: "Auto tune",
+  updates: "Updates per trigger",
   save_every: "Save every (games)",
   benchmark_every: "Benchmark every",
   capacity: "Replay positions",
@@ -212,7 +219,7 @@ function form(id, config) {
   };
   $(id).innerHTML = Object.entries(config).filter(([k]) => k !== "supervised_pretraining").map(([k, v]) => {
     let field;
-    if (choices[k]) field = `<select name="${k}">${choices[k].map(o=>`<option ${v===o?"selected":""}>${o}</option>`).join("")}</select>`;
+    if (choices[k]) field = `<select name="${k}">${choices[k].map(o=>`<option value="${o}" ${v===o?"selected":""}>${o}</option>`).join("")}</select>`;
     else if (typeof v === "boolean") field = `<input type="checkbox" name="${k}" ${v?"checked":""}>`;
     else field = `<input name="${k}" type="${k==="levels"?"text":"number"}" step="any" value="${esc(v)}">`;
     return `<label>${labels[k]||k[0].toUpperCase()+k.slice(1).replaceAll("_"," ")}${field}</label>`;
@@ -353,6 +360,50 @@ async function historyView() {
   }
 }
 
+let tuning = null;
+function configureTraining(preview = null) {
+  tuning = preview;
+  for (const id of ["start", "continue", "profileLabel", "improve"]) $(id).hidden = !!preview;
+  for (const id of ["applyTune", "cancelTune", "recipeLabel"]) $(id).hidden = !preview;
+  if (preview) {
+    $("configTitle").textContent = `Continue · ${short(preview.key)} · ${countLabel(preview.games, "game")}`;
+    $("configNote").textContent = "Games are additional. Your weights, optimizer state and replay window carry over. Check the device before starting.";
+    form("trainForm", preview[$("recipe").value]);
+    for (const key of ["blocks", "channels", "optimizer", "seed"])
+      $("trainForm").querySelector(`[name=${key}]`).disabled = true;
+  } else {
+    $("configTitle").textContent = "Experiment configuration";
+    $("configNote").textContent = "Start new run uses this form and random weights. Continue latest uses the saved settings. Choose Improve latest to review and edit a continuation.";
+    const config = {...info.profiles[$("profile").value]};
+    if (info.training_page && info.cuda) {
+      config.device = "cuda";
+      if ($("profile").value === "improved") config.workers = 4;
+    }
+    form("trainForm", config);
+  }
+  $("trainForm").querySelector('[name="device"] option[value="cuda"]').disabled = !info.cuda;
+  updateDeviceControls();
+}
+
+function updateDeviceControls() {
+  const savedCuda = state.latest && JSON.parse(state.latest.config).device === "cuda";
+  const needsCuda = $("trainForm").querySelector('[name="device"]').value === "cuda";
+  $("openCuda").hidden = !info.cuda_launcher || !!info.cuda;
+  $("openCuda").disabled = state.job.active;
+  $("runtimeName").textContent = info.cuda ? `CUDA ready · ${info.cuda}` : info.cuda_build ? "CUDA device unavailable" : "CPU window";
+  $("runtimeHelp").textContent = info.cuda
+    ? "Choose cuda under Device for GPU training. Play and evaluation run on CPU."
+    : info.cuda_launcher
+      ? "Open the separate CUDA window to train on your GPU. It uses this workspace and saved checkpoints. Unsaved edits stay here."
+      : info.cuda_build ? "PyTorch cannot see an NVIDIA GPU. Check the driver or select CPU."
+      : "This installation uses CPU PyTorch. Install the separate CUDA environment for GPU training.";
+  if (!info.cuda && (needsCuda || savedCuda))
+    $("runtimeHelp").textContent += " The latest checkpoint uses CUDA. To continue here, use Improve latest and select CPU.";
+  $("start").disabled = state.job.active || (!info.cuda && needsCuda);
+  $("continue").disabled = state.job.active || !state.latest || (!info.cuda && savedCuda);
+  $("applyTune").disabled = state.job.active || !tuning || state.latest?.id !== tuning.key || (!info.cuda && needsCuda);
+}
+
 function controls() {
   const job = state.job;
   const buttons = job.active ? `<button data-control="${job.status==="paused"?"resume":"pause"}">${job.status==="paused"?"Resume":"Pause"}</button><button data-control="stop">Stop</button>` : "";
@@ -361,12 +412,15 @@ function controls() {
       $(k).dataset.status = job.status;
       $(k).innerHTML = buttons;
     }
-  for (const k of ["choose", "probe", "start", "continue", "evaluate", "saveProtocol", "saveSettings", "storage"]) $(k).disabled = job.active;
+  for (const k of ["choose", "probe", "evaluate", "saveProtocol", "saveSettings", "storage"]) $(k).disabled = job.active;
   if (!state.latest) {
-    $("continue").disabled = true;
     $("evaluate").disabled = true;
     $("new").disabled = true
   } else $("new").disabled = false;
+  $("improve").disabled = job.active || !state.latest;
+  updateDeviceControls();
+  if (tuning && state.latest?.id !== tuning.key)
+    $("configNote").textContent = "The checkpoint changed. Cancel edits and choose Improve latest again.";
   const evalState = job.latest.evaluation;
   $("evalProgress").innerHTML = evalState ? `<p>${esc(evalState.source)} · ${evalState.completed} of ${evalState.total} games</p><progress value="${evalState.completed}" max="${evalState.total}"></progress>` : "";
   if (job.kind === "probe" && job.latest.finished) probeInfo = job.latest.finished;
@@ -377,11 +431,18 @@ function controls() {
   if (page === "training") {
     const m = state.metrics.at(-1),
       pos = job.latest.position;
-    $("trainProgress").innerHTML = `<div class="between"><span>${fmt(state.latest?.games||0)} completed games · ${fmt(state.latest?.step||0)} updates</span><span>${fmt(m?.speed,1)} positions / s</span></div><p>${pos?`Game ${pos.game} · Ply ${pos.ply} · `:""}Last batch ${fmt(m?.seconds,2)} s · Policy ${fmt(m?.policy,4)} · Value ${fmt(m?.value,4)}</p>`;
+    $("trainProgress").innerHTML = `<div class="between"><span>${countLabel(state.latest?.games||0,"completed game")} · ${countLabel(state.latest?.step||0,"update")}</span><span>${fmt(m?.speed,1)} positions / s</span></div><p>${pos && job.active ? `Game ${pos.game} · Ply ${pos.ply} · `:""}Last batch ${fmt(m?.seconds,2)} s · Policy ${fmt(m?.policy,4)} · Value ${fmt(m?.value,4)}</p>`;
     const plan = job.latest.plan;
     if (plan && state.latest?.run === plan.run) {
       const completed = Math.min(plan.count, state.latest.games - plan.start);
       $("trainProgress").innerHTML += `<small>Session · ${fmt(completed)} of ${fmt(plan.count)} games</small><progress value="${completed}" max="${plan.count}"></progress>`;
+    }
+    const schedule = job.latest.schedule;
+    if (schedule && plan?.run === state.latest?.run) {
+      const e = schedule.evidence, group = job.latest.checkpoint;
+      const measured = e.games ? `Previous ${e.games} games · ${fmt(e.length,1)} plies on average · ${fmt(e.repetition * 100,1)}% repetitions<br>` : "";
+      const batch = group?.inference_batch ? ` · ${fmt(group.inference_batch,2)} positions / inference batch` : "";
+      $("trainProgress").innerHTML += `<div class="trainingPlan"><strong>${esc(schedule.device.toUpperCase())} · ${countLabel(schedule.workers, "worker")}</strong>${batch}<br>${measured}${countLabel(schedule.updates, "update")} per trigger · ${schedule.warm_plies} warm plies · ${fmt(schedule.repetition_penalty,2)} repetition penalty · ${schedule.partner_factor}× partner search${group ? `<br>Last group · ${countLabel(group.tactics ?? 0, "tactical position")}` : ""}</div>`;
     }
     chart("trainingChart", state.metrics, losses);
     $("log").textContent = job.events.slice().reverse().map(e => `${date(e.time)}  ${e.event}  ${e.data.message||JSON.stringify(e.data)}`).join("\n") || "No activity yet.";
@@ -424,7 +485,7 @@ async function init() {
   $("discovery").replaceChildren();
   delete $("discovery").dataset.source;
   document.documentElement.classList.toggle("light", info.settings.theme === "light");
-  $("gpu").textContent = info.cuda || "CPU inference";
+  $("gpu").textContent = info.cuda ? `CUDA · ${info.cuda}` : "CPU window";
   $("hardware").textContent = `CPU · ${info.cores} threads`;
   $("path").textContent = info.settings.engine || "Select a trusted Stockfish executable to enable the reference benchmark.";
   $("root").textContent = info.root;
@@ -432,7 +493,7 @@ async function init() {
   $("level").value = info.settings.log_level;
   $("threads").value = info.settings.threads;
   $("system").innerHTML = line("Compute", info.cuda || "CPU · CUDA unavailable") + line("Stockfish", info.settings.engine ? "Path saved" : "Not configured") + line("Storage", "Connected") + line("Supervised pretraining", "Disabled");
-  form("trainForm", info.profiles[$("profile").value]);
+  configureTraining();
   form("evalForm", info.settings.benchmark);
   render();
 }
@@ -524,7 +585,31 @@ document.addEventListener("click", async e => {
     key: d.retry
   });
 });
-$("profile").onchange = () => form("trainForm", info.profiles[$("profile").value]);
+$("profile").onchange = () => configureTraining();
+$("openCuda").onclick = async () => {
+  await run("open_cuda");
+  toast("Opening the CUDA window on Training. No training has started.");
+};
+$("improve").onclick = async () => {
+  $("recipe").value = "improved";
+  configureTraining(await rpc("tune"));
+  controls();
+};
+$("recipe").onchange = () => configureTraining(tuning);
+$("cancelTune").onclick = () => configureTraining();
+$("applyTune").onclick = async () => {
+  await run("continue", {key:tuning.key, config:fields("trainForm")});
+  configureTraining();
+};
+$("trainForm").onchange = ({target}) => {
+  const field = name => $("trainForm").querySelector(`[name=${name}]`);
+  if (target.name === "mate_guard" && !target.checked) field("tactical_fraction").value = 0;
+  if (target.name === "tactical_fraction" && Number(target.value)>0) field("mate_guard").checked = true;
+  if (target.name === "device" && target.value === "cuda" &&
+      (tuning ? $("recipe").value : $("profile").value) === "improved" && Number(field("workers").value)===1)
+    field("workers").value = 4;
+  if (target.name === "device") updateDeviceControls();
+};
 $("start").onclick = () => run("train", {
   config: fields("trainForm")
 });
@@ -532,7 +617,8 @@ $("continue").onclick = () => run("continue");
 $("new").onclick = () => run("new", {
   color: $("color").value,
   key: $("playKey").value,
-  simulations: +$("playSims").value
+  simulations: +$("playSims").value,
+  mate_guard: $("playGuard").checked
 });
 $("undo").onclick = () => run("undo");
 $("choose").onclick = async () => {
@@ -589,7 +675,7 @@ async function poll() {
 }
 window.addEventListener("pywebviewready", async () => {
   await init();
-  await navigate("home");
+  await navigate(info.training_page ? "training" : "home");
   document.body.dataset.ready = "true";
   setTimeout(poll, 500);
 });

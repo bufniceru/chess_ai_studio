@@ -13,8 +13,10 @@ schedule even a checkpoint with completed games can still have zero steps.
 #. Open :guilabel:`Play AI`. Pick the opponent by its short ID and game
    count. A star marks a champion. Alternatively, click :guilabel:`Play` on
    the desired row in :guilabel:`Checkpoints`.
-#. Choose your color and set :guilabel:`Simulations`. Start with **32**.
+#. Choose your color and set :guilabel:`Simulations`. The default is **128**.
    A larger value gives search more visits and usually takes longer.
+   :guilabel:`Mate guard` enables the :ref:`one-reply check <tactics>`
+   for this game, even when playing a model trained without it.
 #. Click :guilabel:`New game`. If you play Black, the board flips and
    the model moves first. Select a piece and a highlighted square.
    For promotion choose queen, rook, bishop or knight.

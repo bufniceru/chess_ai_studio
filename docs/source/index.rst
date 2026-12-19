@@ -13,7 +13,8 @@ how it performs against Stockfish. This manual covers version |release|.
    Choose :guilabel:`Training` → :guilabel:`Continue latest` to keep
    learning from the same model.
    With the starter defaults the next session takes you to 2,000 games.
-   :ref:`See exactly what carries over <continue-run>`.
+   To try tactical replay or change the device, preview
+   :ref:`Improve latest <improve-latest>` before starting the next session.
 
 .. container:: studio-links
 

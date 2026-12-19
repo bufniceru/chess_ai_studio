@@ -145,7 +145,12 @@ class Store:
 
     def settings(self) -> Settings:
         rows = self.rows("SELECT body FROM settings")
-        return Settings.model_validate_json(rows[0]["body"]) if rows else Settings()
+        if not rows:
+            return Settings()
+        values = json.loads(rows[0]["body"])
+        # A saved v1 benchmark must keep the original move selection on resume.
+        values.setdefault("benchmark", {}).setdefault("mate_guard", False)
+        return Settings.model_validate(values)
 
     def save_settings(self, settings: Settings) -> None:
         self.execute("INSERT OR REPLACE INTO settings VALUES(1,?)", (settings.model_dump_json(),))

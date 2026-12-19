@@ -115,6 +115,33 @@ and samples (0.90, 0.10). After ``warm_plies`` the app chooses the
 largest visit count. Human play and benchmark agents use that greedy
 choice throughout and omit noise. Temperature never rewrites the target.
 
+.. _tactics:
+
+.. index:: mate guard, tactical exercises, repetition penalty
+
+Tactical exercises from self-play
+---------------------------------
+
+The mate guard checks legal moves at the root before simulations. If any
+move gives checkmate, only mating moves compete for visits. Otherwise it
+checks each reply for immediate mate. When at least one move survives,
+the search excludes moves that lose on the next reply. A valid draw
+ends play before a hypothetical reply. If every legal move loses, the
+search retains them all. This check covers one reply and cannot solve
+arbitrarily deep tactics.
+
+Self-play can also multiply a returning move's prior by :math:`1-r`,
+where :math:`r` is the repetition penalty. The check uses the full board
+history, including positions visited before the current search. Surviving
+priors are normalized after root noise and filtering. The draw rules
+and rewards stay unchanged.
+
+A position with a mating move or a choice between safe and unsafe replies
+is tagged for practice. The training mask still contains **every legal
+action**. Filtered moves receive zero visits. Completed self-play games
+store the tagged ply indices alongside their usual visit targets and
+outcomes. Older replay files without tags still supply ordinary samples.
+
 .. index:: cross-entropy, mean squared error, gradient clipping, replay buffer
 
 From completed game to training loss
@@ -126,8 +153,11 @@ For a White win, positions before White's moves have +1 and positions
 before Black's moves have −1. A :ref:`valid draw <game-end>` still provides
 policy targets and a value target of zero.
 
-A batch of :math:`B` positions is sampled uniformly **with replacement**
-from the most recent replay window. For legal moves only, the mean policy
+A batch of :math:`B` positions initially uses uniform draws **with replacement**
+from the most recent replay window. A tactical fraction :math:`f` replaces
+up to :math:`\lfloor B f\rfloor` draws with distinct tagged positions
+sampled uniformly from that same window. Ordinary draws can also hit
+tagged positions. For legal moves only, the mean policy
 cross-entropy and value mean squared error are
 
 .. math::

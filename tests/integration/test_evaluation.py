@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 from pathlib import Path
@@ -75,6 +76,29 @@ def test_benchmark_retry_isolation(store: Store, trained: str, uci: MagicMock) -
     assert store.export("ratings", store.root / "results.csv") == 1
     with pytest.raises(ValueError, match="complete"):
         Tournament(store, job).run(sys.executable)
+
+
+def test_guard_changes_benchmark_series(
+    store: Store, trained: str, uci: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    request = Benchmark(games=2, simulations=1, champion=False).model_dump()
+    legacy = {key: value for key, value in request.items() if key != "mate_guard"}
+    protocols = []
+    for settings in (legacy, request | {"mate_guard": False}, request):
+        job = store.enqueue(trained, "manual", settings)
+        contest = Tournament(store, job)
+        monkeypatch.setattr(
+            contest, "match", lambda *args: [{"score": 0.5, "opponent": "1200"}] * 2
+        )
+        contest.run(sys.executable)
+        row = store.rows("SELECT spec,protocol FROM jobs WHERE id=?", (job,))[0]
+        protocols.append(row["protocol"])
+        spec = json.loads(row["spec"])
+        if settings.get("mate_guard"):
+            assert spec["version"] == 2 and spec["mate_guard"]
+        else:
+            assert spec["version"] == 1 and "mate_guard" not in spec
+    assert protocols[0] == protocols[1] != protocols[2]
 
 
 def test_timeout_pending(store: Store, trained: str, uci: MagicMock) -> None:

@@ -41,13 +41,29 @@ uv run chess-ai-studio train --help
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | smoke | 1 | 16 | 2 | 16 | 2,000 | 1 |
 | starter | 3 | 64 | 32 | 64 | 100,000 | 1,000 |
+| improved | 3 | 64 | 64 | 64 | 100,000 | 1,000 |
 | extended | 6 | 96 | 128 | 128 | 500,000 | 10,000 |
 
 A new run always starts from scratch. Resume adds the requested number of games to the most recent checkpoint of its run. Restore starts a new branch at a saved game count with the saved model, optimizer and random state, and an empty replay buffer. Use full checkpoint IDs for a specific model. The first snapshot of each run is the founding champion.
 
 Use Pause and Resume to suspend work in memory. Stop or Ctrl+C keeps the last committed group. With several workers, up to one group of in-flight games must be replayed after interruption. Training can take many hours or days on a laptop. Throughput depends on game length, search budget, hardware and disk speed. A successful smoke run verifies the pipeline. Losses and playing strength can deteriorate.
 
+### Improve a saved model
+
+Open **Training → Improve latest** and confirm the checkpoint ID. Choose **Improved** for the suggested settings or **Saved** to edit the current ones. Check the additional game count and device, then select **Continue with edits**. Ordinary **Continue latest** uses the stored settings. **Play AI** defaults to 128 simulations and a mate guard. The star marks the champion, which can still be the initial random model.
+
+The improved profile uses four updates per game, a 0.0005 learning rate, 40 warm plies, a 0.8 repetition penalty, a 25% tactical replay quota and automatic adjustments every 100 games. On CUDA the preset starts with at least four workers. **Partner factor** defaults to 1. Set it to 2 to alternate a 128-simulation partner against a 64-simulation player using the same weights. More search and optimization increase cost and do not guarantee a rating gain.
+
+For a short continuation from the terminal, use one of the following commands. The second requires the separate CUDA environment described below.
+
+```powershell
+.\.venv\Scripts\chess-ai-studio.exe train --resume latest --improve --device cpu --games 10
+.\.local\cuda-venv\Scripts\chess-ai-studio.exe train --resume latest --improve --device cuda --games 10 --partner-factor 2
+```
+
 ## Stockfish and benchmarks
+
+New benchmarks use the mate guard. Existing saved protocols and outstanding jobs keep the previous search behavior. A change to the evaluation guard creates a separate rating series. To compare with an earlier measurement, keep the same guard, budget and PyTorch build. A scheduled job blocked by a CPU/CUDA build change can be retried from the original environment.
 
 Install [Stockfish](https://stockfishchess.org/download/) separately. Select its executable in Evaluation or set it once with `doctor --stockfish`. The engine is a program that runs on your machine, so use a trusted installation. The commands below use the local Windows package path used during verification. Replace it for another installation.
 
@@ -72,6 +88,12 @@ An enabled champion match and optional random or adaptive opponents add games ou
 The internal reference scale reflects configured engine strengths under this protocol. It has no official FIDE calibration. Zero or perfect scores yield a one-sided bound where available. Extremely small samples can leave both ends unbounded. Self-play alone cannot establish absolute strength. See [training and rating protocol](docs/protocol.md).
 
 ## NVIDIA CUDA
+
+If the CUDA environment is installed, open **Training → Open CUDA window** from the CPU desktop. The new window opens the same data folder. Check for **CUDA ready** and the GPU name. Choose **Improve latest** and review **Device** before continuing. Edits you have not saved stay in the original window. To go straight to the GPU training page from PowerShell, run
+
+```powershell
+.\.local\cuda-venv\Scripts\chess-ai-studio.exe desktop --training
+```
 
 CPU is the default. For a compatible NVIDIA driver, use the CUDA 13.2 dependency group. Use a separate environment for GPU commands to keep both installations available.
 

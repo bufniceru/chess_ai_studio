@@ -31,6 +31,16 @@ The engine's Universal Chess Interface (UCI) controls are specific to its build.
 Its `strength setting <https://official-stockfish.github.io/docs/stockfish-wiki/Stockfish-FAQ.html>`_
 is a reference label. It cannot certify a human tournament rating.
 
+.. important::
+
+   New workspaces enable the :ref:`mate guard <tactics>` in the version 2
+   protocol. Older saved benchmarks and queued jobs keep version 1 with
+   the guard off. To measure guarded play on an existing model, run a
+   separate manual evaluation with **Mate guard** checked. Keep the saved
+   protocol unchanged for comparable scheduled results. The fingerprint
+   also includes the PyTorch build. If training moves from CPU to CUDA and
+   the next evaluation is pending, retry it in the original CPU environment.
+
 What happens at game 1,000?
 ---------------------------
 
